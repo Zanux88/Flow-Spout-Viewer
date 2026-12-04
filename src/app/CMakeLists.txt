@@ -19,11 +19,12 @@ target_link_libraries(fsv_app_lib PUBLIC fsv_core Qt6::Widgets Qt6::OpenGLWidget
 target_compile_definitions(fsv_app_lib PUBLIC FSV_VERSION="${PROJECT_VERSION}")
 target_compile_options(fsv_app_lib PRIVATE ${FSV_WARNINGS})
 # The outputs on the graphics card: DirectX 11 through spoutDX on Windows,
-# the CPU elsewhere. The DirectX file is built like the Spout SDK it uses.
+# the CPU elsewhere. The DirectX file is built without our warnings, like the
+# Spout SDK it includes (Qt needs /permissive-, which C++20 sets anyway).
 if(WIN32)
     target_sources(fsv_app_lib PRIVATE gpu_view_win.cpp)
     if(MSVC)
-        set_source_files_properties(gpu_view_win.cpp PROPERTIES COMPILE_OPTIONS "/permissive;/W3")
+        set_source_files_properties(gpu_view_win.cpp PROPERTIES COMPILE_OPTIONS "/W1")
     endif()
     target_link_libraries(fsv_app_lib PRIVATE fsv_spout d3d11 dxgi d3dcompiler)
 else()
