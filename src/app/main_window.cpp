@@ -8,6 +8,7 @@
 #include "main_window.h"
 
 #include "frame_view.h"
+#include "gpu_view.h"
 #include "output_window.h"
 #include "receiver_hub.h"
 #include "theme.h"
@@ -37,6 +38,7 @@
 #include <QRegularExpression>
 #include <QStyle>
 #include <QLocale>
+#include <QMenu>
 #include <QScreen>
 #include <QSettings>
 #include <QSpinBox>
@@ -247,6 +249,7 @@ MainWindow::MainWindow(const Options& options, QWidget* parent) : QMainWindow(pa
     m_overlay->setChecked(settings.value(QStringLiteral("view/overlay"), true).toBool());
     m_view->setOverlayVisible(m_overlay->isChecked());
     m_listMode->setCurrent(settings.value(QStringLiteral("view/grid"), false).toBool() ? 1 : 0);
+    m_gpu->setChecked(settings.value(QStringLiteral("output/gpu"), true).toBool());
     m_list->setViewMode(m_listMode->current() == 1 ? QListView::IconMode : QListView::ListMode);
 
     refreshSenders();
@@ -256,9 +259,11 @@ MainWindow::MainWindow(const Options& options, QWidget* parent) : QMainWindow(pa
     if (first.isEmpty() && !m_senders.isEmpty()) first = m_senders.front().name;
     select(first);
 
-    // The virtual screens that were full screen come back on their monitor.
+    // The virtual screens that were full screen come back on their monitor,
+    // those in a window in their window.
     for (const auto& s : m_screens) {
         if (s.fullscreen) QTimer::singleShot(300, this, [this, n = s.name] { showOutput(n, true); });
+        else if (s.windowed) QTimer::singleShot(300, this, [this, n = s.name] { openWindow(n); });
     }
 
     auto* senders = new QTimer(this);
@@ -270,6 +275,9 @@ MainWindow::MainWindow(const Options& options, QWidget* parent) : QMainWindow(pa
         updateStatus();
     });
     cards->start(250);
+    auto* rates = new QTimer(this);
+    connect(rates, &QTimer::timeout, this, &MainWindow::updateRates);
+    rates->start(500);
     connect(qApp, &QGuiApplication::screenAdded, this, &MainWindow::updateFullscreenControls);
     connect(qApp, &QGuiApplication::screenRemoved, this, &MainWindow::updateFullscreenControls);
 }
@@ -294,6 +302,11 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     settings.setValue(QStringLiteral("view/overlay"), m_overlay->isChecked());
     settings.setValue(QStringLiteral("view/grid"), m_listMode->current() == 1);
     settings.setValue(QStringLiteral("view/selected"), m_selected);
+    settings.setValue(QStringLiteral("output/gpu"), m_gpu->isChecked());
+    if (m_saveTimer && m_saveTimer->isActive()) {
+        m_saveTimer->stop();
+        saveScreens();
+    }
     // The outputs stay what they were for the next start: closing the window
     // closes them without forgetting them.
     for (auto& w : m_outputs) {
@@ -371,6 +384,26 @@ QWidget* MainWindow::buildSenders() {
         if (item) select(item->data(NameRole).toString());
     });
     connect(m_showIdle, &QCheckBox::toggled, this, &MainWindow::rebuildList);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_list, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* item = m_list->itemAt(pos);
+        if (!item) return;
+        const QString name = item->data(NameRole).toString();
+        QMenu menu(this);
+        menu.addAction(tr("Open in a window"), this, [this, name] { openWindow(name); });
+        QMenu* full = menu.addMenu(tr("Full screen on"));
+        const auto list = QGuiApplication::screens();
+        for (int i = 0; i < list.size(); ++i) {
+            QScreen* sc = list[i];
+            const QSize px = sc->size() * sc->devicePixelRatio();
+            full->addAction(tr("Monitor %1 · %2").arg(i + 1).arg(sizeText(px.width(), px.height())), this, [this, name, sc] {
+                makeOutput(name)->showOn(sc);
+                outputPlaced(name);
+            });
+        }
+        if (m_outputs.value(name)) menu.addAction(tr("Close its output"), this, [this, name] { showOutput(name, false); });
+        menu.exec(m_list->viewport()->mapToGlobal(pos));
+    });
     return pane;
 }
 
@@ -477,6 +510,13 @@ QWidget* MainWindow::buildRight() {
     form->addRow(tr("Name"), m_screenName);
     form->addRow(tr("Size"), m_screenPreset);
     form->addRow(QString(), sizeRow);
+    m_screenFps = new QComboBox;
+    m_screenFps->addItem(tr("Auto · as Flow sends"), 0.0);
+    for (double r : screens::standardRates()) m_screenFps->addItem(tr("Locked %1 fps").arg(QLocale::c().toString(r, 'g', 6)), r);
+    m_screenFps->setToolTip(tr("The rate the screen shows its picture at, in its window and full screen. "
+                               "Auto: the rate Flow sends (a project at 50 fps: 50). "
+                               "Locked: exactly that rate, whatever the sender's timing"));
+    form->addRow(tr("Frame rate"), m_screenFps);
     col->addWidget(m_screenEditor);
     m_flowHint = new QLabel;
     m_flowHint->setObjectName("flowHint");
@@ -486,7 +526,7 @@ QWidget* MainWindow::buildRight() {
 
     // Full screen.
     col->addSpacing(4);
-    col->addWidget(sectionLabel(tr("Full screen")));
+    col->addWidget(sectionLabel(tr("Outputs")));
     auto* fform = new QFormLayout;
     fform->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     fform->setHorizontalSpacing(10);
@@ -499,6 +539,13 @@ QWidget* MainWindow::buildRight() {
     fform->addRow(tr("Picture"), m_fullTarget);
     fform->addRow(tr("Monitor"), m_monitor);
     fform->addRow(QString(), m_fullButton);
+    m_windowButton = new QPushButton;
+    m_windowButton->setToolTip(tr("The picture in a window of its own: open as many as you like, move them anywhere"));
+    fform->addRow(QString(), m_windowButton);
+    m_gpu = new QCheckBox(tr("Draw the outputs on the graphics card"));
+    m_gpu->setToolTip(tr("DirectX 11: the picture goes from the sender to the screen without passing through the CPU. "
+                         "Applies to the outputs opened from now on"));
+    fform->addRow(QString(), m_gpu);
     col->addLayout(fform);
 
     // Analysis.
@@ -558,10 +605,19 @@ QWidget* MainWindow::buildRight() {
         if (item) resizeScreen(item->text(), m_screenWidth->value(), m_screenHeight->value());
     };
     connect(m_screenWidth, &QSpinBox::editingFinished, this, sizeEdited);
+    connect(m_screenFps, &QComboBox::activated, this, [this](int i) {
+        if (auto* item = m_screenList->currentItem()) setScreenFps(item->text(), m_screenFps->itemData(i).toDouble());
+    });
     connect(m_screenHeight, &QSpinBox::editingFinished, this, sizeEdited);
 
     connect(m_fullButton, &QPushButton::clicked, this, [this](bool on) {
         if (!m_selected.isEmpty()) showOutput(m_selected, on);
+    });
+    connect(m_windowButton, &QPushButton::clicked, this, [this] {
+        if (m_selected.isEmpty()) return;
+        OutputWindow* w = m_outputs.value(m_selected);
+        if (w && !w->isFull()) showOutput(m_selected, false);
+        else openWindow(m_selected);
     });
     connect(m_monitor, &QComboBox::activated, this, [this] {
         const QString monitor = m_monitor->currentData().toString();
@@ -569,9 +625,9 @@ QWidget* MainWindow::buildRight() {
             s->monitor = monitor;
             saveScreens();
         }
-        if (auto w = m_outputs.value(m_selected)) {
+        if (auto w = m_outputs.value(m_selected); w && w->isFull()) {
             for (QScreen* sc : QGuiApplication::screens()) {
-                if (sc->name() == monitor) w->moveTo(sc);
+                if (sc->name() == monitor) w->showOn(sc);
             }
         }
     });
@@ -599,7 +655,10 @@ void MainWindow::buildMenus() {
     screensMenu->addAction(tr("Show the selected picture full screen"), this, [this] {
         if (!m_selected.isEmpty()) showOutput(m_selected, true);
     });
-    screensMenu->addAction(tr("Close all the full screen outputs"), this, [this] {
+    screensMenu->addAction(tr("Open the selected picture in a window"), QKeySequence(QStringLiteral("Ctrl+W")), this, [this] {
+        if (!m_selected.isEmpty()) openWindow(m_selected);
+    });
+    screensMenu->addAction(tr("Close all the outputs"), this, [this] {
         const auto names = m_outputs.keys();
         for (const QString& n : names) showOutput(n, false);
     });
@@ -750,7 +809,7 @@ void MainWindow::updateWanted() {
     QStringList full, thumbs;
     if (!m_selected.isEmpty()) full << m_selected;
     for (auto it = m_outputs.begin(); it != m_outputs.end(); ++it) {
-        if (it.value() && !full.contains(it.key())) full << it.key();
+        if (it.value() && !it.value()->onGpu() && !full.contains(it.key())) full << it.key();
     }
     for (const auto& s : m_screens) thumbs << s.name;
     for (const auto& s : m_senders) {
@@ -790,7 +849,10 @@ void MainWindow::onFrame(const QString& sender, const Frame& frame) {
     m_lastFrameMs[sender] = now;
     m_stats[sender].add(double(m_clock.nsecsElapsed()) / 1e6, frame.senderFrame);
     if (frame.senderFps > 0) m_senderFps[sender] = frame.senderFps;
-    if (auto w = m_outputs.value(sender)) w->view()->setImage(frame.image);
+    if (auto w = m_outputs.value(sender)) {
+        w->setSenderFps(m_senderFps.value(sender));
+        w->setImage(frame.image);
+    }
     if (sender != m_selected || m_frozen) return;
     m_view->setImage(frame.image);
     const FrameStats& st = m_stats[sender];
@@ -841,8 +903,13 @@ void MainWindow::updateCards() {
     } else {
         m_cardSize->setValue(QStringLiteral("–"), tr("no sender"));
     }
+    QString lock;
+    if (vs) {
+        const double r = screens::lockedRate(vs->fps, m_senderFps.value(name));
+        lock = r > 0 ? tr(" · outputs locked %1").arg(fpsText(r)) : QString();
+    }
     if (live) {
-        m_cardFps->setValue(fpsText(st.fps()), tr("sender %1 · jitter %2 ms").arg(fpsText(m_senderFps.value(name))).arg(st.jitterMs(), 0, 'f', 1));
+        m_cardFps->setValue(fpsText(st.fps()), tr("sender %1 · jitter %2 ms").arg(fpsText(m_senderFps.value(name))).arg(st.jitterMs(), 0, 'f', 1) + lock);
     } else {
         m_cardFps->setValue(QStringLiteral("–"), m_frozen ? tr("frozen") : tr("no frames"));
     }
@@ -913,14 +980,22 @@ bool MainWindow::renameScreen(const QString& from, const QString& to) {
     }
     VirtualScreen* s = screen(from);
     if (!s) return false;
-    const bool wasOut = m_outputs.value(from) != nullptr;
-    if (wasOut) showOutput(from, false);
+    OutputWindow* old = m_outputs.value(from);
+    const bool wasOut = old != nullptr;
+    const bool wasFull = old && old->isFull();
+    if (wasOut) {
+        s->window = old->windowGeometry();
+        showOutput(from, false);
+    }
     s->name = name;
     saveScreens();
     if (m_selected == from) m_selected = name;
     refreshSenders();
     select(name);
-    if (wasOut) showOutput(name, true);
+    if (wasOut) {
+        if (wasFull) showOutput(name, true);
+        else openWindow(name);
+    }
     return true;
 }
 
@@ -957,6 +1032,12 @@ void MainWindow::updateScreenEditor() {
             if (m_screenPreset->itemData(i).toSize() == QSize(s->width, s->height)) preset = i;
         }
         m_screenPreset->setCurrentIndex(preset);
+        const QSignalBlocker b4(m_screenFps);
+        int fi = 0;
+        for (int i = 0; i < m_screenFps->count(); ++i) {
+            if (std::abs(m_screenFps->itemData(i).toDouble() - s->fps) < 1e-6) fi = i;
+        }
+        m_screenFps->setCurrentIndex(fi);
         m_flowHint->setText(tr("In Flow: <b>Output</b> › connector › <b>Spout · virtual screen</b> › <b>%1</b>").arg(s->name.toHtmlEscaped()));
     } else {
         m_screenName->clear();
@@ -970,7 +1051,7 @@ void MainWindow::updateScreenEditor() {
 void MainWindow::updateFullscreenControls() {
     const VirtualScreen* vs = screen(m_selected);
     QString want = vs ? vs->monitor : QString();
-    if (auto w = m_outputs.value(m_selected); w && w->screen()) want = w->screen()->name();
+    if (auto w = m_outputs.value(m_selected); w && w->isFull() && w->screen()) want = w->screen()->name();
     {
         const QSignalBlocker block(m_monitor);
         m_monitor->clear();
@@ -987,11 +1068,82 @@ void MainWindow::updateFullscreenControls() {
         if (idx < 0) idx = list.size() > 1 ? 1 : 0; // a second monitor, when there is one
         m_monitor->setCurrentIndex(idx);
     }
-    const bool on = m_outputs.value(m_selected) != nullptr;
+    OutputWindow* out = m_outputs.value(m_selected);
+    const bool on = out && out->isFull();
+    m_windowButton->setText(out && !out->isFull() ? tr("Close its window (Ctrl+W)") : tr("Open in a window (Ctrl+W)"));
+    m_windowButton->setEnabled(!m_selected.isEmpty());
     m_fullTarget->setText(m_selected.isEmpty() ? tr("nothing selected") : m_selected);
     m_fullButton->setChecked(on);
     m_fullButton->setText(on ? tr("Close full screen (F11)") : tr("Show full screen (F11)"));
     m_fullButton->setEnabled(!m_selected.isEmpty());
+}
+
+OutputWindow* MainWindow::output(const QString& sender) { return m_outputs.value(sender); }
+
+OutputWindow* MainWindow::outputWindow(const QString& sender) const { return m_outputs.value(sender); }
+
+QStringList MainWindow::outputs() const {
+    QStringList out;
+    for (auto it = m_outputs.begin(); it != m_outputs.end(); ++it) {
+        if (it.value()) out << it.key();
+    }
+    return out;
+}
+
+OutputWindow* MainWindow::makeOutput(const QString& sender) {
+    if (auto w = m_outputs.value(sender)) return w;
+    auto* win = new OutputWindow(sender, m_gpu->isChecked());
+    connect(win, &OutputWindow::closed, this, [this](const QString& name) {
+        m_outputs.remove(name);
+        if (VirtualScreen* s = screen(name)) {
+            s->fullscreen = false;
+            s->windowed = false;
+            saveScreens();
+        }
+        updateFullscreenControls();
+        updateWanted();
+    });
+    connect(win, &OutputWindow::placeChanged, this, &MainWindow::outputPlaced);
+    m_outputs.insert(sender, win);
+    if (const VirtualScreen* vs = screen(sender)) {
+        win->setRate(screens::lockedRate(vs->fps, m_senderFps.value(sender)));
+        win->setFit(FrameView::Fit(m_fit->current()));
+        win->rememberWindow(vs->window);
+    }
+    if (!win->onGpu() && sender == m_selected && !m_view->image().isNull()) win->setImage(m_view->image());
+    if (m_gpu->isChecked() && !win->onGpu() && QGuiApplication::platformName() == QLatin1String("windows"))
+        statusBar()->showMessage(tr("No DirectX 11 for %1: drawn with the CPU").arg(sender), 6000);
+    updateWanted();
+    return win;
+}
+
+void MainWindow::outputPlaced(const QString& sender) {
+    OutputWindow* w = m_outputs.value(sender);
+    VirtualScreen* s = screen(sender);
+    if (w && s) {
+        s->fullscreen = w->isFull();
+        s->windowed = !w->isFull();
+        if (!w->windowGeometry().isEmpty()) s->window = w->windowGeometry();
+        if (w->isFull() && w->screen()) s->monitor = w->screen()->name();
+        // Moving a window sends many of these: saved once it stops.
+        if (!m_saveTimer) {
+            m_saveTimer = new QTimer(this);
+            m_saveTimer->setSingleShot(true);
+            connect(m_saveTimer, &QTimer::timeout, this, &MainWindow::saveScreens);
+        }
+        m_saveTimer->start(500);
+    }
+    updateFullscreenControls();
+}
+
+void MainWindow::openWindow(const QString& sender) {
+    if (sender.isEmpty()) return;
+    OutputWindow* w = makeOutput(sender);
+    QRect r;
+    if (const VirtualScreen* vs = screen(sender)) r = vs->window;
+    w->showWindow(r);
+    w->activateWindow();
+    updateFullscreenControls();
 }
 
 void MainWindow::showOutput(const QString& sender, bool on) {
@@ -1006,32 +1158,34 @@ void MainWindow::showOutput(const QString& sender, bool on) {
             const auto list = QGuiApplication::screens();
             target = list.size() > 1 ? list[1] : QGuiApplication::primaryScreen();
         }
-        if (auto w = m_outputs.value(sender)) {
-            w->moveTo(target);
-        } else {
-            auto* win = new OutputWindow(sender, target);
-            connect(win, &OutputWindow::closed, this, [this](const QString& name) {
-                m_outputs.remove(name);
-                if (VirtualScreen* s = screen(name)) {
-                    s->fullscreen = false;
-                    saveScreens();
-                }
-                updateFullscreenControls();
-                updateWanted();
-            });
-            m_outputs.insert(sender, win);
-            if (!m_view->image().isNull() && sender == m_selected) win->view()->setImage(m_view->image());
-        }
-        if (VirtualScreen* s = screen(sender)) {
-            s->fullscreen = true;
-            s->monitor = target ? target->name() : QString();
-            saveScreens();
-        }
+        makeOutput(sender)->showOn(target);
     } else if (auto w = m_outputs.value(sender)) {
         w->close(); // closed() forgets it
     }
     updateFullscreenControls();
     updateWanted();
+}
+
+void MainWindow::updateRates() {
+    for (auto it = m_outputs.begin(); it != m_outputs.end(); ++it) {
+        OutputWindow* w = it.value();
+        if (!w) continue;
+        const VirtualScreen* vs = screen(it.key());
+        double sender = w->senderFps();
+        if (sender <= 0) sender = m_senderFps.value(it.key());
+        // Only the virtual screens are locked; any other sender keeps its own timing.
+        w->setRate(vs ? screens::lockedRate(vs->fps, sender) : 0);
+    }
+}
+
+void MainWindow::setScreenFps(const QString& name, double fps) {
+    VirtualScreen* s = screen(name);
+    if (!s) return;
+    s->fps = fps <= 0 ? 0 : std::clamp(fps, 1.0, 240.0);
+    saveScreens();
+    updateRates();
+    updateScreenEditor();
+    updateCards();
 }
 
 // --- snapshot ------------------------------------------------------------------------------

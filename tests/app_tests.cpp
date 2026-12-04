@@ -7,6 +7,7 @@
 
 #include "frame_view.h"
 #include "main_window.h"
+#include "output_window.h"
 #include "theme.h"
 
 #include <QApplication>
@@ -78,6 +79,52 @@ private slots:
         QCOMPARE(w.view()->image().size(), QSize(1920, 1080));
         w.removeScreen(QStringLiteral("LED Wall"));
         QVERIFY(screens::load(path).isEmpty());
+    }
+
+    // Two pictures in windows of their own, one locked at 50 fps.
+    void windows() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("virtual-screens.json"));
+        QVERIFY(screens::save(path, {VirtualScreen{QStringLiteral("LED Wall"), 1280, 720}}));
+        {
+            Options o;
+            o.demo = true;
+            o.screensPath = path;
+            MainWindow w(o);
+            w.show();
+            const QString name = QStringLiteral("LED Wall"); // the demo sends to the first virtual screen at 60
+            w.setScreenFps(name, 50);
+            QCOMPARE(screens::load(path)[0].fps, 50.0);
+            w.openOutputWindow(name);
+            w.openOutputWindow(QStringLiteral("Flow · Output 1"));
+            QCOMPARE(w.outputs().size(), 2);
+            OutputWindow* locked = w.outputWindow(name);
+            QVERIFY(locked && !locked->isFull());
+            QVERIFY(!locked->onGpu()); // offscreen: the CPU
+            QCOMPARE(locked->rate(), 50.0);
+            QCOMPARE(w.outputWindow(QStringLiteral("Flow · Output 1"))->rate(), 0.0); // not a virtual screen: its own timing
+            // The demo sends 60 a second; the window shows 50.
+            QTest::qWait(2300);
+            QVERIFY2(qAbs(locked->shownPerSecond() - 50) <= 2, qPrintable(QString::number(locked->shownPerSecond())));
+            QVERIFY(!locked->view()->image().isNull());
+            // Auto: Flow's rate (the demo's 60).
+            w.setScreenFps(name, 0);
+            QCOMPARE(locked->rate(), 60.0);
+            locked->move(locked->pos() + QPoint(30, 20));
+            QTRY_VERIFY_WITH_TIMEOUT(screens::load(path)[0].windowed, 3000);
+            w.close(); // the windows close but are remembered
+        }
+        const auto saved = screens::load(path);
+        QVERIFY(saved[0].windowed);
+        QVERIFY(!saved[0].window.isEmpty());
+        // Back at the next start.
+        Options o;
+        o.demo = true;
+        o.screensPath = path;
+        MainWindow again(o);
+        again.show();
+        QTRY_COMPARE_WITH_TIMEOUT(again.outputs().size(), 1, 3000);
+        again.close();
     }
 };
 

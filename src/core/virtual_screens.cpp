@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cmath>
 
 namespace flowspout::screens {
 
@@ -46,6 +47,25 @@ QString freeName(const QVector<VirtualScreen>& list, const QString& base) {
     }
 }
 
+const QVector<double>& standardRates() {
+    static const QVector<double> rates = {23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 72, 75, 90, 100, 119.88, 120, 144, 240};
+    return rates;
+}
+
+double lockedRate(double setting, double senderFps) {
+    if (setting > 0) return setting;
+    if (senderFps <= 0) return 0;
+    double best = 0, bestErr = 1;
+    for (double r : standardRates()) {
+        const double err = std::abs(senderFps - r) / r;
+        if (err < bestErr) {
+            bestErr = err;
+            best = r;
+        }
+    }
+    return bestErr <= 0.02 ? best : senderFps;
+}
+
 QVector<VirtualScreen> load(const QString& path, QString* error) {
     QVector<VirtualScreen> out;
     QFile f(path);
@@ -69,9 +89,16 @@ QVector<VirtualScreen> load(const QString& path, QString* error) {
             continue; // two screens cannot share a Spout name
         s.width = std::clamp(o.value(QStringLiteral("width")).toInt(1920), 16, 16384);
         s.height = std::clamp(o.value(QStringLiteral("height")).toInt(1080), 16, 16384);
-        s.fps = std::clamp(o.value(QStringLiteral("fps")).toDouble(60), 1.0, 240.0);
+        const double fps = o.value(QStringLiteral("fps")).toDouble(0);
+        s.fps = fps <= 0 ? 0 : std::clamp(fps, 1.0, 240.0);
         s.monitor = o.value(QStringLiteral("monitor")).toString();
         s.fullscreen = o.value(QStringLiteral("fullscreen")).toBool(false);
+        s.windowed = o.value(QStringLiteral("windowed")).toBool(false);
+        const QJsonArray win = o.value(QStringLiteral("window")).toArray();
+        if (win.size() == 4) {
+            s.window = QRect(win[0].toInt(), win[1].toInt(), win[2].toInt(), win[3].toInt());
+            if (s.window.width() < 64 || s.window.height() < 36) s.window = QRect();
+        }
         out.push_back(s);
     }
     return out;
@@ -88,6 +115,9 @@ bool save(const QString& path, const QVector<VirtualScreen>& list, QString* erro
         o.insert(QStringLiteral("fps"), s.fps);
         if (!s.monitor.isEmpty()) o.insert(QStringLiteral("monitor"), s.monitor);
         if (s.fullscreen) o.insert(QStringLiteral("fullscreen"), true);
+        if (s.windowed) o.insert(QStringLiteral("windowed"), true);
+        if (!s.window.isEmpty())
+            o.insert(QStringLiteral("window"), QJsonArray{s.window.x(), s.window.y(), s.window.width(), s.window.height()});
         arr.append(o);
     }
     QJsonObject root;

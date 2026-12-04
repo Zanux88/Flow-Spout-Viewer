@@ -64,6 +64,11 @@ public:
     bool renameScreen(const QString& from, const QString& to);
     void resizeScreen(const QString& name, int width, int height);
     QString snapshot(); // the file written, or "" when there was nothing to save
+    void setScreenFps(const QString& name, double fps);
+    // The open outputs (windows and full screens).
+    QStringList outputs() const;
+    OutputWindow* outputWindow(const QString& sender) const;
+    void openOutputWindow(const QString& sender) { openWindow(sender); }
     FrameView* view() const { return m_view; }
 
 protected:
@@ -85,7 +90,14 @@ private:
     void updateFullscreenControls();
     void updateStatus();
     void saveScreens();
+    // Full screen on the monitor chosen (on), or closes the output (off).
     void showOutput(const QString& sender, bool on);
+    // In a window of its own, where it was last.
+    void openWindow(const QString& sender);
+    OutputWindow* output(const QString& sender);
+    OutputWindow* makeOutput(const QString& sender);
+    void updateRates();
+    void outputPlaced(const QString& sender);
     void onFrame(const QString& sender, const Frame& frame);
     void onThumbnail(const QString& sender, const QImage& image, double senderFps);
     void onState(const QString& sender, int state);
@@ -137,6 +149,10 @@ private:
     QComboBox* m_screenPreset = nullptr;
     QSpinBox* m_screenWidth = nullptr;
     QSpinBox* m_screenHeight = nullptr;
+    QComboBox* m_screenFps = nullptr;
+    QPushButton* m_windowButton = nullptr;
+    QCheckBox* m_gpu = nullptr;
+    QTimer* m_saveTimer = nullptr;
     QPushButton* m_removeScreen = nullptr;
     QLabel* m_flowHint = nullptr;
     QWidget* m_screenEditor = nullptr;
