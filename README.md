@@ -9,10 +9,15 @@ Spout senders and virtual screens for Flow, on Windows.
   histogram; received frame rate, jitter and the frames lost (from the sender's own counter).
 - **Virtual screens**: screens that exist only here. Flow lists them among its outputs
   (Output > connector > *Spout · virtual screen*) and sends the output there through Spout, on the
-  graphics card, at the screen's size. Look at them in the window or put them full screen on a
-  monitor (F11); the ones left full screen come back on their monitor at the next start.
-- **Full screen** of any sender on any monitor: black around the picture, no cursor; Esc or a double
-  click closes it.
+  graphics card, at the screen's size. Each has a **frame rate lock**: *Auto* shows the picture at
+  the rate Flow sends (a project at 50 fps: exactly 50), or a fixed rate (23.976 to 240).
+- **Outputs**: any sender or virtual screen in a window of its own (as many as you like, anywhere:
+  Ctrl+W or right click in the list) or full screen on a monitor (F11). F11 or a double click
+  switches between the two; Esc leaves full screen; right click for fit, fill, 1:1, always on top.
+  Virtual screens come back in their window or on their monitor at the next start.
+- **On the graphics card**: the outputs draw with DirectX 11, from the sender's shared texture
+  straight to the window, never through the CPU (also RGBA16F and 32F senders). Without DirectX 11
+  they fall back to the CPU.
 
 Spout is built in (Spout 2 SDK, BSD licence, `third_party/spout2`): nothing else to install.
 
@@ -24,6 +29,8 @@ The viewer keeps them in a JSON file of the user, which Flow reads:
 
     { "version": 1,
       "screens": [ { "name": "LED Wall", "width": 3840, "height": 1080, "fps": 50 } ] }
+
+`fps` 0 (or missing) is *Auto*. `windowed`, `window`, `fullscreen` and `monitor` are the viewer's own.
 
 A virtual screen is a Spout receiver waiting for a sender with its name: Flow (with the Spout output
 patch) makes that sender. Any other Spout program can send to it too, with the same name.

@@ -5,7 +5,7 @@
 
 # The Windows build on GitHub's Windows runner: Qt 6 with the Spout SDK built
 # in, the tests, then the installer and the portable zip as two artifacts.
-# By hand, on a version tag (v0.1.0) or a push of the build/windows branch.
+# By hand, on a version tag (v0.2.0) or a push of the build/windows or claude/* branches.
 # No release is published here.
 
 name: Windows build
@@ -13,7 +13,7 @@ name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: ['build/windows']
+    branches: ['build/windows', 'claude/**']
     tags: ['v*']
 
 permissions:
@@ -53,8 +53,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $exe = Get-ChildItem -Recurse -Path build -Filter flow-spout-viewer.exe | Select-Object -First 1
-          & $exe.FullName --screenshot start.png
-          if (-not (Test-Path start.png)) { throw "no screenshot" }
+          # A GUI program: PowerShell does not wait for it unless told to.
+          $shot = Join-Path $PWD start.png
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--screenshot', "`"$shot`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          if (-not (Test-Path $shot)) { throw "no screenshot" }
       - name: Inno Setup
         shell: pwsh
         run: |

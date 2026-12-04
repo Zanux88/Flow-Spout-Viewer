@@ -55,6 +55,10 @@ private slots:
         QVector<VirtualScreen> list;
         list.push_back({QStringLiteral("LED Wall"), 3840, 1080, 50, QStringLiteral("\\\\.\\DISPLAY2"), true});
         list.push_back({QStringLiteral("Virtual Screen 1")});
+        VirtualScreen win{QStringLiteral("Stage Left"), 1280, 720};
+        win.windowed = true;
+        win.window = QRect(-1800, 40, 960, 540); // a monitor on the left
+        list.push_back(win);
         QVERIFY(screens::save(path, list));
         QCOMPARE(screens::load(path), list);
 
@@ -88,6 +92,28 @@ private slots:
         g.close();
         QVERIFY(screens::load(g.fileName(), &error).isEmpty());
         QVERIFY(!error.isEmpty());
+    }
+
+    void rates() {
+        // Set by hand: that rate, whatever the sender does.
+        QCOMPARE(screens::lockedRate(50, 60), 50.0);
+        // Auto: Flow's rate, rounded to the video rate it is.
+        QCOMPARE(screens::lockedRate(0, 49.7), 50.0);
+        QCOMPARE(screens::lockedRate(0, 59.95), 59.94);
+        QCOMPARE(screens::lockedRate(0, 23.98), 23.976);
+        QCOMPARE(screens::lockedRate(0, 37), 37.0); // no video rate near it
+        QCOMPARE(screens::lockedRate(0, 0), 0.0);   // not known yet: no lock
+        // Old files said 60 by default; a missing or 0 fps is auto.
+        QTemporaryDir dir;
+        QFile f(dir.filePath(QStringLiteral("v.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"screens":[{"name":"A"},{"name":"B","fps":0},{"name":"C","fps":500},{"name":"D","window":[0,0,10,10]}]})");
+        f.close();
+        const auto list = screens::load(f.fileName());
+        QCOMPARE(list[0].fps, 0.0);
+        QCOMPARE(list[1].fps, 0.0);
+        QCOMPARE(list[2].fps, 240.0);
+        QVERIFY(list[3].window.isEmpty()); // too small to be a window
     }
 
     void names() {

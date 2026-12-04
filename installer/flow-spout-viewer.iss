@@ -6,7 +6,7 @@
 ; Flow Spout Viewer installer (Inno Setup 6.6 or later), with the look of Flow's.
 ;
 ; Built from the files tools\windows\package.ps1 puts in dist\Flow Spout Viewer:
-;   iscc /DAppVersion=0.1.0 /DSourceDir=..\dist\Flow Spout Viewer /DOutputDir=..\dist
+;   iscc /DAppVersion=0.2.0 /DSourceDir=..\dist\Flow Spout Viewer /DOutputDir=..\dist
 ;        /DRedistFile=vc_redist.x64.exe installer\flow-spout-viewer.iss
 ;
 ; Spout is compiled into the program: nothing else to install. No network,

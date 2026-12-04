@@ -57,6 +57,7 @@ public:
 
 signals:
     void picked(const QString& text);
+    void doubleClicked();
 
 private:
     void refresh();

@@ -38,8 +38,8 @@ protected:
     void mouseMoveEvent(QMouseEvent* e) override { m_view->hover(e->position().toPoint()); }
     void leaveEvent(QEvent*) override { m_view->leave(); }
     void mouseDoubleClickEvent(QMouseEvent* e) override {
-        // A double click on a full screen output closes it.
-        if (m_view->isOutput()) m_view->window()->close();
+        // A double click on an output: full screen ↔ window.
+        if (m_view->isOutput()) emit m_view->doubleClicked();
         Base::mouseDoubleClickEvent(e);
     }
 
