@@ -5,7 +5,7 @@
 
 # The Windows build on GitHub's Windows runner: Qt 6 with the Spout SDK built
 # in, the tests, then the installer and the portable zip as two artifacts.
-# By hand, on a version tag (v0.1.0) or a push of the build/windows branch.
+# By hand, on a version tag (v0.1.0) or a push of the build/windows or claude/* branches.
 # No release is published here.
 
 name: Windows build
@@ -13,7 +13,7 @@ name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: ['build/windows']
+    branches: ['build/windows', 'claude/**']
     tags: ['v*']
 
 permissions:
