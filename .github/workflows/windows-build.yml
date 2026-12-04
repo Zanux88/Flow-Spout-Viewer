@@ -53,8 +53,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $exe = Get-ChildItem -Recurse -Path build -Filter flow-spout-viewer.exe | Select-Object -First 1
-          & $exe.FullName --screenshot start.png
-          if (-not (Test-Path start.png)) { throw "no screenshot" }
+          # A GUI program: PowerShell does not wait for it unless told to.
+          $shot = Join-Path $PWD start.png
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--screenshot', "`"$shot`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          if (-not (Test-Path $shot)) { throw "no screenshot" }
       - name: Inno Setup
         shell: pwsh
         run: |
