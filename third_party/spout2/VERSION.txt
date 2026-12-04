@@ -1,0 +1,1 @@
+Spout2 SDK 2bd42d21cd1825b2fd61224d914c555e59545ab5 (Fri Nov 20 12:10:03 2026 +1030), version 2.007.017, https://github.com/leadedge/Spout2

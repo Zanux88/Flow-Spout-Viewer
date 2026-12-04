@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<!-- © 2026 Luca Zanutto x FLOW. Tutti i diritti riservati. Rilasciato sotto Licenza Commerciale Proprietaria. -->
+<!-- Flow Spout Viewer: a screen with a virtual screen inside it. -->
+<defs><linearGradient id="gb" gradientUnits="userSpaceOnUse" x1="86" y1="0" x2="426" y2="0"><stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs>
+<rect width="512" height="512" rx="112" fill="#0D1117"/>
+<rect x="88" y="118" width="336" height="222" rx="30" fill="none" stroke="url(#gb)" stroke-width="30"/>
+<rect x="140" y="168" width="232" height="122" rx="14" fill="url(#gb)" opacity="0.28"/>
+<rect x="140" y="168" width="232" height="122" rx="14" fill="none" stroke="url(#gb)" stroke-width="12" stroke-dasharray="30 18"/>
+<rect x="228" y="352" width="56" height="34" fill="url(#gb)"/>
+<rect x="172" y="384" width="168" height="28" rx="14" fill="url(#gb)"/>
+</svg>

@@ -1,0 +1,82 @@
+# © 2026 Luca Zanutto x FLOW. Tutti i diritti riservati.
+# Questo software e la relativa documentazione sono di proprietà esclusiva del titolare.
+# È vietata la riproduzione, distribuzione, modifica o decompilazione non autorizzata.
+# Rilasciato sotto Licenza Commerciale Proprietaria.
+
+# The Windows build on GitHub's Windows runner: Qt 6 with the Spout SDK built
+# in, the tests, then the installer and the portable zip as two artifacts.
+# By hand, on a version tag (v0.1.0) or a push of the build/windows branch.
+# No release is published here.
+
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['build/windows']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      QT_VERSION: '6.8.3'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DFSV_BUILD_APP=ON -DFSV_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 120
+      - name: Spout check
+        # The real Spout backend opens on the runner (WARP when there is no GPU)
+        # and lists the senders without crashing.
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = Get-ChildItem -Recurse -Path build -Filter flow-spout-viewer.exe | Select-Object -First 1
+          & $exe.FullName --screenshot start.png
+          if (-not (Test-Path start.png)) { throw "no screenshot" }
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          "${env:ProgramFiles(x86)}\Inno Setup 6" >> $env:GITHUB_PATH
+      - name: Package
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile vc_redist.x64.exe
+          $out = tools\windows\package.ps1 -Build build -Redist vc_redist.x64.exe
+          $out | Select-Object -Last 1 >> $env:GITHUB_ENV
+      - name: Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowSpoutViewer-Setup-${{ env.VERSION }}
+          path: dist/*.exe
+          if-no-files-found: error
+      - name: Portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowSpoutViewer-${{ env.VERSION }}-portable
+          path: |
+            dist/*.zip
+            start.png
+          if-no-files-found: error
